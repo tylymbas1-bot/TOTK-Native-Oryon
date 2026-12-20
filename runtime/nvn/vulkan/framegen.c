@@ -47,6 +47,8 @@ int vk_fg_frame(TexBackend *b, double *hold, TexBackend *gen[3]) {
     return 0;
 }
 bool vk_fg_built(void) { return false; }
+// Keep the Android JNI import callback linkable in builds without LSFG.
+void vk_fg_dll_imported(void) {}
 #else
 bool vk_fg_built(void) { return true; }
 
