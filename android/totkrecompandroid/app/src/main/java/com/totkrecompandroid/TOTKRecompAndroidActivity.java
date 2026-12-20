@@ -411,7 +411,7 @@ public class TOTKRecompAndroidActivity extends SDLActivity {
                     List<NspInspector.Entry> entries = NspInspector.inspect(getContentResolver(), files.get(i));
                     report.append(entries.size()).append(" entries; container bounds valid.");
                 } catch (Exception e) { report.append("Inspection failed: ").append(e.getMessage()); }
-                report.append("\\n");
+                report.append("\n");
             }
             report.append("Game version and Build ID not verified. Extraction is not implemented.");
             runOnUiThread(() -> {
