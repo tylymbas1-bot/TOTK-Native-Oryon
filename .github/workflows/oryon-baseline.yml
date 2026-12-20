@@ -1,6 +1,8 @@
 name: Oryon baseline APK
 on:
   workflow_dispatch:
+  push:
+    branches: [main, oryon-dev]
 permissions:
   contents: read
 jobs:
