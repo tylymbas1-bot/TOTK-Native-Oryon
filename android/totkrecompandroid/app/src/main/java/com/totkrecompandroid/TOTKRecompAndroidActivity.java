@@ -249,7 +249,20 @@ public class TOTKRecompAndroidActivity extends SDLActivity {
         importInPlace = false;
         self.runOnUiThread(() -> {
             try {
-                self.startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), REQ_GAME);
+                new AlertDialog.Builder(self)
+                    .setTitle("Game files")
+                    .setItems(new String[]{"Prepared ExeFS / RomFS folder", "Inspect NSP files (experimental)"}, (dialog, which) -> {
+                        try {
+                            if (which == 0) self.startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), REQ_GAME);
+                            else {
+                                Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                                picker.addCategory(Intent.CATEGORY_OPENABLE);
+                                picker.setType("*/*");
+                                picker.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                                self.startActivityForResult(picker, REQ_NSP_INSPECT);
+                            }
+                        } catch (Exception e) { nativeImportDone(1); }
+                    }).setOnCancelListener(dialog -> nativeImportDone(1)).show();
             } catch (Exception e) {
                 Log.e(TAG, "folder picker: " + e);
                 nativeImportDone(1);
@@ -274,8 +287,11 @@ public class TOTKRecompAndroidActivity extends SDLActivity {
             nativeImportDone(5);
             return;
         }
-        pickGameFolder();
         importInPlace = true;
+        self.runOnUiThread(() -> {
+            try { self.startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), REQ_GAME); }
+            catch (Exception e) { nativeImportDone(1); }
+        });
     }
 
     // A folder the file picker gave (its document id: "primary:Download/BOTW", "1A2B-3C4D:Games/BOTW", "raw:/storage/...")
@@ -379,8 +395,40 @@ public class TOTKRecompAndroidActivity extends SDLActivity {
         });
     }
 
+    private static final int REQ_NSP_INSPECT = 0x4c60;
+
+    private void inspectNspSelection(Intent data) {
+        List<Uri> files = new ArrayList<>();
+        if (data.getClipData() != null) {
+            for (int i = 0; i < data.getClipData().getItemCount(); i++)
+                files.add(data.getClipData().getItemAt(i).getUri());
+        } else if (data.getData() != null) files.add(data.getData());
+        new Thread(() -> {
+            StringBuilder report = new StringBuilder();
+            for (int i = 0; i < files.size(); i++) {
+                report.append("File ").append(i + 1).append(": ");
+                try {
+                    List<NspInspector.Entry> entries = NspInspector.inspect(getContentResolver(), files.get(i));
+                    report.append(entries.size()).append(" entries; container bounds valid.");
+                } catch (Exception e) { report.append("Inspection failed: ").append(e.getMessage()); }
+                report.append("\\n");
+            }
+            report.append("Game version and Build ID not verified. Extraction is not implemented.");
+            runOnUiThread(() -> {
+                if (!isFinishing() && !isDestroyed())
+                    new AlertDialog.Builder(this).setTitle("NSP inspection")
+                        .setMessage(report.toString()).setPositiveButton("OK", null).show();
+            });
+        }, "nsp-inspect").start();
+    }
+
     @Override
     protected void onActivityResult(int req, int result, Intent data) {
+        if (req == REQ_NSP_INSPECT) {
+            nativeImportDone(1);
+            if (result == Activity.RESULT_OK && data != null) inspectNspSelection(data);
+            return;
+        }
         if (req == REQ_GAME) {
             Uri tree = result == Activity.RESULT_OK && data != null ? data.getData() : null;
             if (tree == null) nativeImportDone(1);
