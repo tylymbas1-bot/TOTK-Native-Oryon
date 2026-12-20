@@ -12,6 +12,8 @@
 
 bool oryon_perf_probe(Sb *, VkDevice, PFN_vkGetDeviceProcAddr, uint32_t,
                       const VkPhysicalDeviceMemoryProperties *, uint32_t, float);
+bool oryon_placed_probe(Sb *, VkPhysicalDevice, PFN_vkCreateDevice, PFN_vkGetDeviceProcAddr, uint32_t,
+                        const VkPhysicalDeviceMemoryProperties *, uint64_t, bool);
 
 #define VK_FN(name) PFN_##name name
 typedef struct {
@@ -369,6 +371,25 @@ static bool device(Sb *b, Vk *v, VkPhysicalDevice pd) {
         }
         PFN_vkDestroyDevice destroy = (PFN_vkDestroyDevice)v->vkGetDeviceProcAddr(dev, "vkDestroyDevice");
         if (destroy) destroy(dev, NULL);
+    }
+
+    // Independent validation after the original probe's logical device is finished.
+    bool has_placed = has_ext(ep, ne, VK_EXT_MAP_MEMORY_PLACED_EXTENSION_NAME);
+    bool has_map2 = has_ext(ep, ne, VK_KHR_MAP_MEMORY_2_EXTENSION_NAME);
+    sb_printf(b, "\nPlaced memory extensions: EXT=%s, KHR map2=%s\n", YN(has_placed), YN(has_map2));
+    if (has_placed && has_map2) {
+        VkPhysicalDeviceMapMemoryPlacedFeaturesEXT pf = {.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAP_MEMORY_PLACED_FEATURES_EXT};
+        VkPhysicalDeviceFeatures2 pq = {.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,.pNext=&pf};
+        v->vkGetPhysicalDeviceFeatures2(pd,&pq);
+        VkPhysicalDeviceMapMemoryPlacedPropertiesEXT pp = {.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAP_MEMORY_PLACED_PROPERTIES_EXT};
+        VkPhysicalDeviceProperties2 prop = {.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2,.pNext=&pp};
+        v->vkGetPhysicalDeviceProperties2(pd,&prop);
+        sb_printf(b, "memoryMapPlaced=%u, memoryMapRangePlaced=%u, memoryUnmapReserve=%u, min alignment=%llu\n",
+                  pf.memoryMapPlaced,pf.memoryMapRangePlaced,pf.memoryUnmapReserve,(unsigned long long)pp.minPlacedMemoryMapAlignment);
+        if (pf.memoryMapPlaced && !oryon_placed_probe(b,pd,v->vkCreateDevice,v->vkGetDeviceProcAddr,qfam,&mp,
+                pp.minPlacedMemoryMapAlignment, p->apiVersion>=VK_API_VERSION_1_2 && f12.bufferDeviceAddress)) {
+            free(ep); return false;
+        }
     }
 
     sb_printf(b, "\ntodas as extensoes:\n");
