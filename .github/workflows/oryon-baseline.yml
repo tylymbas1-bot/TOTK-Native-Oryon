@@ -3,6 +3,12 @@ on:
   workflow_dispatch:
   push:
     branches: [main, oryon-dev]
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
+concurrency:
+  group: oryon-baseline-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -23,7 +29,16 @@ jobs:
       - name: Install Android toolchain
         run: |
           sdkmanager "platforms;android-36" "ndk;30.0.16248370" "cmake;3.30.4"
+      - name: Cache native dependencies
+        id: native-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            android/deps/out
+            android/deps/ffmpeg
+          key: native-deps-v1-${{ runner.os }}-ndk30.0.16248370-cmake3.30.4-${{ hashFiles('android/deps/**', '.github/workflows/oryon-baseline.yml') }}
       - name: Build dependencies
+        if: steps.native-cache.outputs.cache-hit != 'true'
         run: |
           bash android/deps/build_deps.sh
           ANDROID_NDK_LINUX="$ANDROID_HOME/ndk/30.0.16248370" bash android/deps/build_ffmpeg.sh
