@@ -6,6 +6,10 @@ on:
     paths-ignore:
       - 'docs/**'
       - '**/*.md'
+      # Probe-only changes have their own small workflow. Workflow-only changes can be tested via dispatch.
+      - 'android/probe/**'
+      - '.github/workflows/oryon-probe.yml'
+      - '.github/workflows/oryon-baseline.yml'
 concurrency:
   group: oryon-baseline-${{ github.ref }}
   cancel-in-progress: true

@@ -1,0 +1,48 @@
+name: Oryon diagnostic probe APK
+on:
+  workflow_dispatch:
+  push:
+    branches: [oryon-dev]
+    paths:
+      - 'android/probe/**'
+      - '.github/workflows/oryon-probe.yml'
+      - 'android/common/**'
+      - 'third_party/libadrenotools/**'
+concurrency:
+  group: oryon-probe-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Test timing statistics (host)
+        run: |
+          cc -std=c11 -O2 -Wall -Wextra -Werror -pedantic -I android/probe/app/src/main/cpp android/probe/tests/oryon_stats_test.c -lm -o /tmp/oryon-stats
+          /tmp/oryon-stats
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: ''
+      - name: Install Android toolchain
+        run: sdkmanager "platforms;android-36" "ndk;30.0.16248370" "cmake;3.30.4"
+      - name: Build Oryon Probe
+        working-directory: android/probe
+        run: bash gradlew assembleDebug
+      - name: Stage diagnostic APK
+        run: |
+          mkdir -p out
+          cp android/probe/app/build/outputs/apk/debug/app-debug.apk out/Oryon-Probe-0.2.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: oryon-probe-apk
+          path: out/Oryon-Probe-0.2.apk
+          if-no-files-found: error

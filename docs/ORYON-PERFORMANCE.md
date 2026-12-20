@@ -17,3 +17,8 @@ Target device: OnePlus 15, Snapdragon 8 Elite Gen 5, Adreno 840, 12 GB RAM. Game
 5. Re-test cold and warm caches, sustained thermal performance and low-memory behavior.
 
 Keep game assets and proprietary binaries out of the repository. Preserve upstream licenses and notices.
+
+## Oryon Probe 0.2 (independent of game data)
+The separate `oryon-probe-apk` artifact records the device/SoC, Android thermal status and available RAM before/after, Vulkan device/driver/extensions and the existing memory compatibility probes. It runs a synthetic 4 MiB GPU-buffer fill with 16 warmups and 180 serial fence-completed samples. Reports include CPU submit time, submit-to-fence time, optional GPU timestamps, nearest-rank p50/p95/p99, max and slow-sample counts. A minimal device fallback allows the synthetic test to run even when runtime device creation fails. Copy or share the report from the app. No game inputs or network permissions are needed.
+
+Run first on the system driver at normal temperature; compare verified, compatible custom drivers only if necessary. This measures a narrow transfer/synchronization workload, not game FPS, shader compilation, surface/presentation, or sustained thermal behavior. A successful result does not establish game compatibility. A timed-out fence terminates the native probe rather than destroying pending resources; close the app before repeating. The actual runtime traces remain the next step once it can start from the user's prepared dump.
