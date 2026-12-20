@@ -9366,7 +9366,7 @@ static void gcopy_prepare_(unsigned stage_mask, bool store) {
         // LARECOMP_GCOPY_FALLBACK=1 (test): written back - the copy can be older than a slot over the same range)
         static int fb = -1;
         if (fb < 0) fb = getenv("LARECOMP_GCOPY_FALLBACK") && atoi(getenv("LARECOMP_GCOPY_FALLBACK"));
-        if (r[i].store && gres_init() && !(++stat_gcopy_fb & (stat_gcopy_fb - 1)))  // (1, 2, 4, 8... so far)
+        if (r[i].store && gres_init() && (++stat_gcopy_fb, !(stat_gcopy_fb & (stat_gcopy_fb - 1))))  // (1, 2, 4, 8... so far)
             LOG("[gcopy] a store on the plain copies with the arena on, %s: heap+%llx, %llu bytes (%llu so far)\n",
                 fb ? "written back" : "lost", (unsigned long long)r[i].lo, (unsigned long long)len, (unsigned long long)stat_gcopy_fb);
         if (r[i].store && (fb || !gres_init())) {
