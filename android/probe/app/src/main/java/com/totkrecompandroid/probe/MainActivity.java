@@ -5,6 +5,15 @@
 package com.totkrecompandroid.probe;
 
 import android.app.Activity;
+import android.app.ActivityManager;
+import android.content.Intent;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.widget.Toast;
+import android.os.PowerManager;
+import android.view.WindowManager;
+import android.widget.Button;
+import android.widget.LinearLayout;
 import android.graphics.Typeface;
 import android.os.Build;
 import android.os.Bundle;
@@ -46,6 +55,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         text = new TextView(this);
         text.setTypeface(Typeface.MONOSPACE);
         text.setTextSize(10);
@@ -55,9 +65,23 @@ public class MainActivity extends Activity {
         h.addView(text);
         ScrollView v = new ScrollView(this);
         v.addView(h);
-        setContentView(v);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        Button share = new Button(this);
+        share.setText("Share Oryon report");
+        share.setOnClickListener(view -> shareReport());
+        Button copy = new Button(this);
+        copy.setText("Copy report");
+        copy.setOnClickListener(view -> copyReport());
+        LinearLayout actions = new LinearLayout(this);
+        actions.addView(share, new LinearLayout.LayoutParams(0, -2, 1));
+        actions.addView(copy, new LinearLayout.LayoutParams(0, -2, 1));
+        root.addView(actions);
+        root.addView(v, new LinearLayout.LayoutParams(-1, 0, 1));
+        setContentView(root);
 
         File ext = getExternalFilesDir(null);
+        if (ext == null) ext = getFilesDir();
         String stamp = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(new Date());
         reportFile = new File(ext, "report-" + stamp + ".txt");
         latestFile = new File(ext, "report-latest.txt");
@@ -69,6 +93,7 @@ public class MainActivity extends Activity {
         section("== Aparelho\n" + Build.MANUFACTURER + " " + Build.MODEL + " (" + Build.DEVICE + "), Android "
                 + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + "), SoC " + Build.SOC_MANUFACTURER + " "
                 + Build.SOC_MODEL + "\nnativeLibraryDir: " + libDir + "\n");
+        section(systemStats("before"));
         section(memoryProbe());
         section(vulkanProbe(libDir, null, null));
         List<File[]> drivers = customDrivers();
@@ -77,7 +102,33 @@ public class MainActivity extends Activity {
                     + " (copie um libvulkan_freedreno.so ou o .zip do adrenotools para la)\n");
         for (File[] d : drivers)  // d[0] = folder (internal storage), d[1] = the driver library in it
             section(vulkanProbe(libDir, d[0].getAbsolutePath() + "/", d[1].getName()));
-        section("== Fim\n");
+        section(systemStats("after"));
+        section("== Oryon probe finished\n");
+    }
+
+    private synchronized void copyReport() {
+        ClipboardManager cb = getSystemService(ClipboardManager.class);
+        cb.setPrimaryClip(ClipData.newPlainText("Oryon diagnostic report", report.toString()));
+        Toast.makeText(this, "Report copied", Toast.LENGTH_SHORT).show();
+    }
+
+    private synchronized void shareReport() {
+        Intent send = new Intent(Intent.ACTION_SEND);
+        send.setType("text/plain");
+        send.putExtra(Intent.EXTRA_SUBJECT, "Oryon diagnostic report");
+        send.putExtra(Intent.EXTRA_TEXT, report.toString());
+        startActivity(Intent.createChooser(send, "Share diagnostic report"));
+    }
+
+    private String systemStats(String phase) {
+        ActivityManager am = getSystemService(ActivityManager.class);
+        ActivityManager.MemoryInfo mem = new ActivityManager.MemoryInfo();
+        am.getMemoryInfo(mem);
+        PowerManager pm = getSystemService(PowerManager.class);
+        return "== Android " + phase + "\nRAM total/available MiB: "
+                + mem.totalMem / (1024 * 1024) + "/" + mem.availMem / (1024 * 1024)
+                + "\nThermal status (Android 0=none, 6=shutdown): " + pm.getCurrentThermalStatus()
+                + "\nDisplay refresh Hz: " + getWindowManager().getDefaultDisplay().getRefreshRate() + "\n";
     }
 
     // Custom drivers from <external files>/drivers, copied to internal storage (dlopen refuses external storage).

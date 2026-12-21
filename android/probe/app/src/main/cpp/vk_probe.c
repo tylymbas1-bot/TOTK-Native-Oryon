@@ -10,6 +10,11 @@
 #include "guest_window.h"
 #include "sb.h"
 
+bool oryon_perf_probe(Sb *, VkDevice, PFN_vkGetDeviceProcAddr, uint32_t,
+                      const VkPhysicalDeviceMemoryProperties *, uint32_t, float);
+bool oryon_placed_probe(Sb *, VkPhysicalDevice, PFN_vkCreateDevice, PFN_vkGetDeviceProcAddr, uint32_t,
+                        const VkPhysicalDeviceMemoryProperties *, uint64_t, bool);
+
 #define VK_FN(name) PFN_##name name
 typedef struct {
     VkInstance inst;
@@ -134,7 +139,7 @@ static void host_import(Sb *b, Vk *v, VkDevice dev, uint64_t align) {
 }
 
 // ------------------------------------------------------------------ one physical device
-static void device(Sb *b, Vk *v, VkPhysicalDevice pd) {
+static bool device(Sb *b, Vk *v, VkPhysicalDevice pd) {
     uint32_t ne = 0;
     v->vkEnumerateDeviceExtensionProperties(pd, NULL, &ne, NULL);
     VkExtensionProperties *ep = calloc(ne ? ne : 1, sizeof *ep);
@@ -328,9 +333,10 @@ static void device(Sb *b, Vk *v, VkPhysicalDevice pd) {
     VkQueueFamilyProperties qf[16];
     if (nq > 16) nq = 16;
     v->vkGetPhysicalDeviceQueueFamilyProperties(pd, &nq, qf);
-    uint32_t qfam = 0;
+    uint32_t qfam = UINT32_MAX;
     for (uint32_t i = 0; i < nq; i++)
-        if (qf[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) { qfam = i; break; }
+        if (qf[i].queueCount && (qf[i].queueFlags & VK_QUEUE_GRAPHICS_BIT)) { qfam = i; break; }
+    if (qfam == UINT32_MAX) { sb_printf(b, "No graphics queue; benchmark skipped\n"); free(ep); return true; }
     float prio = 1.0f;
     VkDeviceQueueCreateInfo qi = {.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, .queueFamilyIndex = qfam,
                                   .queueCount = 1, .pQueuePriorities = &prio};
@@ -347,15 +353,49 @@ static void device(Sb *b, Vk *v, VkPhysicalDevice pd) {
         r = v->vkCreateDevice(pd, &di, NULL, &dev);
         sb_printf(b, "vkCreateDevice com features de 8 bits opcionais (ajuste Android): %s\n", vk_result(r));
     }
+    bool runtime_device = r == VK_SUCCESS;
+    if (!runtime_device) {
+        // Feature/extension incompatibility must not prevent a core queue diagnostic.
+        di.pNext = NULL;
+        di.enabledExtensionCount = 0;
+        di.ppEnabledExtensionNames = NULL;
+        r = v->vkCreateDevice(pd, &di, NULL, &dev);
+        sb_printf(b, "Minimal Vulkan diagnostic device: %s\n", vk_result(r));
+    }
     if (r == VK_SUCCESS) {
-        if (e_host) host_import(b, v, dev, hostp.minImportedHostPointerAlignment);
+        if (runtime_device && e_host) host_import(b, v, dev, hostp.minImportedHostPointerAlignment);
+        if (!oryon_perf_probe(b, dev, v->vkGetDeviceProcAddr, qfam, &mp,
+                              qf[qfam].timestampValidBits, p->limits.timestampPeriod)) {
+            free(ep);
+            return false; // a timed-out queue may still own pending work
+        }
         PFN_vkDestroyDevice destroy = (PFN_vkDestroyDevice)v->vkGetDeviceProcAddr(dev, "vkDestroyDevice");
         if (destroy) destroy(dev, NULL);
+    }
+
+    // Independent validation after the original probe's logical device is finished.
+    bool has_placed = has_ext(ep, ne, VK_EXT_MAP_MEMORY_PLACED_EXTENSION_NAME);
+    bool has_map2 = has_ext(ep, ne, VK_KHR_MAP_MEMORY_2_EXTENSION_NAME);
+    sb_printf(b, "\nPlaced memory extensions: EXT=%s, KHR map2=%s\n", YN(has_placed), YN(has_map2));
+    if (has_placed && has_map2) {
+        VkPhysicalDeviceMapMemoryPlacedFeaturesEXT pf = {.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAP_MEMORY_PLACED_FEATURES_EXT};
+        VkPhysicalDeviceFeatures2 pq = {.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,.pNext=&pf};
+        v->vkGetPhysicalDeviceFeatures2(pd,&pq);
+        VkPhysicalDeviceMapMemoryPlacedPropertiesEXT pp = {.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAP_MEMORY_PLACED_PROPERTIES_EXT};
+        VkPhysicalDeviceProperties2 prop = {.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2,.pNext=&pp};
+        v->vkGetPhysicalDeviceProperties2(pd,&prop);
+        sb_printf(b, "memoryMapPlaced=%u, memoryMapRangePlaced=%u, memoryUnmapReserve=%u, min alignment=%llu\n",
+                  pf.memoryMapPlaced,pf.memoryMapRangePlaced,pf.memoryUnmapReserve,(unsigned long long)pp.minPlacedMemoryMapAlignment);
+        if (pf.memoryMapPlaced && !oryon_placed_probe(b,pd,v->vkCreateDevice,v->vkGetDeviceProcAddr,qfam,&mp,
+                pp.minPlacedMemoryMapAlignment, p->apiVersion>=VK_API_VERSION_1_2 && f12.bufferDeviceAddress)) {
+            free(ep); return false;
+        }
     }
 
     sb_printf(b, "\ntodas as extensoes:\n");
     for (uint32_t i = 0; i < ne; i++) sb_printf(b, "  %s (v%u)\n", ep[i].extensionName, ep[i].specVersion);
     free(ep);
+    return true;
 }
 
 void vk_probe(Sb *b, void *lib) {
@@ -399,6 +439,6 @@ void vk_probe(Sb *b, void *lib) {
     if (n > 4) n = 4;
     v.vkEnumeratePhysicalDevices(v.inst, &n, pds);
     if (!n) sb_printf(b, "ERRO: nenhuma GPU (com adrenotools: hooks fora do nativeLibraryDir?)\n");
-    for (uint32_t i = 0; i < n; i++) device(b, &v, pds[i]);
+    for (uint32_t i = 0; i < n; i++) if (!device(b, &v, pds[i])) return;
     v.vkDestroyInstance(v.inst, NULL);
 }

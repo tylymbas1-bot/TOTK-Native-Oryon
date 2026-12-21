@@ -1,0 +1,56 @@
+name: Oryon baseline APK
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, oryon-dev]
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
+      # Probe-only changes have their own small workflow. Workflow-only changes can be tested via dispatch.
+      - 'android/probe/**'
+      - '.github/workflows/oryon-probe.yml'
+      - '.github/workflows/oryon-baseline.yml'
+concurrency:
+  group: oryon-baseline-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: ''
+      - name: Install Android toolchain
+        run: |
+          sdkmanager "platforms;android-36" "ndk;30.0.16248370" "cmake;3.30.4"
+      - name: Cache native dependencies
+        id: native-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            android/deps/out
+            android/deps/ffmpeg
+          key: native-deps-v1-${{ runner.os }}-ndk30.0.16248370-cmake3.30.4-${{ hashFiles('android/deps/**', '.github/workflows/oryon-baseline.yml') }}
+      - name: Build dependencies
+        if: steps.native-cache.outputs.cache-hit != 'true'
+        run: |
+          bash android/deps/build_deps.sh
+          ANDROID_NDK_LINUX="$ANDROID_HOME/ndk/30.0.16248370" bash android/deps/build_ffmpeg.sh
+      - name: Build baseline APK
+        working-directory: android/totkrecompandroid
+        run: bash gradlew assembleDebug -PtotkLsfg=false
+      - uses: actions/upload-artifact@v4
+        with:
+          name: oryon-baseline-apk
+          path: android/totkrecompandroid/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
